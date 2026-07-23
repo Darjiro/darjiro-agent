@@ -1,0 +1,18 @@
+# Virtual Environment
+.venv/
+env/
+venv/
+
+# Python Cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyTorch Voice Weights & Cached Models
+voces/*
+*.pt
+*.safetensors
+*.bin
+
+# Temporary folders
+tmp_voices/
