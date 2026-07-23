@@ -13,6 +13,8 @@ pub struct OllamaChatRequest {
     pub model: String,
     pub messages: Vec<ChatMessage>,
     pub stream: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,6 +86,7 @@ impl OllamaClient {
             model: self.model.clone(),
             messages,
             stream: false,
+            think: Some(false),
         };
 
         let response = self
@@ -108,6 +111,20 @@ impl OllamaClient {
         &self,
         prompt: &str,
         system_prompt: Option<&str>,
+        on_token: F,
+    ) -> Result<String, Box<dyn std::error::Error + Send + Sync>>
+    where
+        F: FnMut(&str),
+    {
+        self.stream_tokens_with_think(prompt, system_prompt, false, on_token).await
+    }
+
+    /// Método de streaming con parámetro dinámico think
+    pub async fn stream_tokens_with_think<F>(
+        &self,
+        prompt: &str,
+        system_prompt: Option<&str>,
+        think: bool,
         mut on_token: F,
     ) -> Result<String, Box<dyn std::error::Error + Send + Sync>>
     where
@@ -134,6 +151,7 @@ impl OllamaClient {
             model: self.model.clone(),
             messages,
             stream: true,
+            think: Some(think),
         };
 
         let response = self

@@ -2,7 +2,7 @@ use crate::audio::capture::AudioRecorder;
 use crate::audio::player::AudioPlayer;
 use crate::audio::stt::SherpaSttClient;
 use crate::brain::ollama_client::OllamaClient;
-use crate::config::Config;
+use crate::config::{AppSettings, Config};
 use crate::tts::vibe_voice::VibeVoiceClient;
 use crate::utils::text_processor::TwoPhaseTextSplitter;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,7 +47,7 @@ impl AgentPipeline {
             )),
             vibe_voice_client: Arc::new(VibeVoiceClient::new(
                 config.tts_ws_url.clone(),
-                config.tts_voice.clone(),
+                config.settings.tts_voice.clone(),
             )),
             audio_player: Arc::new(AudioPlayer::new()),
             cancel_signal: Arc::new(AtomicBool::new(false)),
@@ -60,6 +60,11 @@ impl AgentPipeline {
     }
 
     pub fn run_voice_interaction(&self, tx: mpsc::Sender<UiEvent>) {
+        let default_settings = AppSettings::load();
+        self.run_voice_interaction_with_settings(&default_settings, tx);
+    }
+
+    pub fn run_voice_interaction_with_settings(&self, settings: &AppSettings, tx: mpsc::Sender<UiEvent>) {
         self.cancel_signal.store(false, Ordering::Relaxed);
         self.audio_player.stop();
 
@@ -70,10 +75,14 @@ impl AgentPipeline {
         let audio_player = Arc::clone(&self.audio_player);
         let cancel_signal = Arc::clone(&self.cancel_signal);
 
+        let voice = settings.tts_voice.clone();
+        let lang = settings.tts_lang.clone();
+        let think = settings.think;
+
         let _ = tx.try_send(UiEvent::StateChanged(AgentState::Listening));
 
         tokio::spawn(async move {
-            println!("\n[FLOW LOG 1] Grabando micrófono (VAD automático: 0.8s de silencio)...");
+            println!("\n[FLOW LOG 1] Grabando micrófono...");
             let samples = tokio::task::spawn_blocking(move || {
                 let stream = match recorder.start_recording() {
                     Ok(s) => s,
@@ -81,8 +90,8 @@ impl AgentPipeline {
                 };
 
                 recorder.wait_for_speech_end(
-                    std::time::Duration::from_millis(800),
-                    std::time::Duration::from_secs(15),
+                    std::time::Duration::from_millis(1500),
+                    std::time::Duration::from_secs(20),
                 );
 
                 std::thread::sleep(std::time::Duration::from_millis(300));
@@ -116,29 +125,31 @@ impl AgentPipeline {
             println!("[FLOW LOG 3] Pregunta: \"{}\"", prompt);
             let _ = tx.send(UiEvent::TextRecognized(prompt.clone())).await;
 
-            let system_prompt = "Eres Darjiro, un asistente personal amigable para el hogar. Responde de forma clara y conversacional en español sin usar listas, viñetas, emojis ni formato markdown.";
+            let system_prompt = "Eres Darjiro, un asistente personal amigable para el hogar. Responde de forma clara y conversacional sin usar listas, viñetas, emojis ni formato markdown.";
 
             let (sentence_tx, mut sentence_rx) = mpsc::channel::<String>(50);
             let (pcm_tx, pcm_rx) = mpsc::channel::<Vec<u8>>(500);
 
-            // Iniciar reproductor de audio desacoplado
             let speaker_handle = audio_player.spawn_playback_thread(pcm_rx, Arc::clone(&cancel_signal));
 
-            // Tarea de TTS hacia VibeVoice
             let vibe_voice_clone = Arc::clone(&vibe_voice);
             let pcm_tx_clone = pcm_tx.clone();
             let cancel_signal_tts = Arc::clone(&cancel_signal);
+            let voice_clone = voice.clone();
+            let lang_clone = lang.clone();
+
             let tts_task = tokio::spawn(async move {
                 while let Some(block) = sentence_rx.recv().await {
                     if cancel_signal_tts.load(Ordering::Relaxed) {
                         break;
                     }
-                    let _ = vibe_voice_clone.stream_speech(&block, 1.5, pcm_tx_clone.clone()).await;
+                    let _ = vibe_voice_clone
+                        .stream_speech_with_params(&block, &voice_clone, &lang_clone, 1.5, pcm_tx_clone.clone())
+                        .await;
                 }
                 drop(pcm_tx_clone);
             });
 
-            // Tarea de Splitter de 2 Fases
             let (token_tx, mut token_rx) = mpsc::channel::<Option<String>>(200);
             let cancel_signal_splitter = Arc::clone(&cancel_signal);
             let splitter_task = tokio::spawn(async move {
@@ -159,10 +170,9 @@ impl AgentPipeline {
 
             let _ = tx.send(UiEvent::StateChanged(AgentState::Speaking("Hablando...".to_string()))).await;
 
-            // Stream de Ollama
             let token_tx_clone = token_tx.clone();
             let response_text = match ollama
-                .stream_tokens(&prompt, Some(system_prompt), move |token| {
+                .stream_tokens_with_think(&prompt, Some(system_prompt), think, move |token| {
                     let _ = token_tx_clone.try_send(Some(token.to_string()));
                 })
                 .await
@@ -179,12 +189,44 @@ impl AgentPipeline {
             let _ = tts_task.await;
             drop(pcm_tx);
 
-            // Esperar a que termine la reproducción de audio
             let _ = tokio::task::spawn_blocking(move || speaker_handle.join()).await;
 
             if !cancel_signal.load(Ordering::Relaxed) {
                 println!("[FLOW COMPLETE] Volviendo la interfaz a IDLE automáticamente!");
                 let _ = tx.send(UiEvent::ResponseReceived(response_text)).await;
+                let _ = tx.send(UiEvent::AudioPlaybackFinished).await;
+            }
+        });
+    }
+
+    /// Reproduce una prueba corta de voz sin pasar por el LLM
+    pub fn preview_voice(&self, settings: &AppSettings, tx: mpsc::Sender<UiEvent>) {
+        self.cancel_signal.store(false, Ordering::Relaxed);
+        self.audio_player.stop();
+
+        let vibe_voice = Arc::clone(&self.vibe_voice_client);
+        let audio_player = Arc::clone(&self.audio_player);
+        let cancel_signal = Arc::clone(&self.cancel_signal);
+
+        let voice = settings.tts_voice.clone();
+        let lang = settings.tts_lang.clone();
+
+        let test_phrase = if lang == "e" {
+            "Hola, esta es una prueba de la voz seleccionada."
+        } else {
+            "Hello, this is a test of the selected voice."
+        };
+
+        let _ = tx.try_send(UiEvent::StateChanged(AgentState::Speaking("Probando voz...".to_string())));
+
+        tokio::spawn(async move {
+            let (pcm_tx, pcm_rx) = mpsc::channel::<Vec<u8>>(500);
+            let speaker_handle = audio_player.spawn_playback_thread(pcm_rx, Arc::clone(&cancel_signal));
+
+            let _ = vibe_voice.stream_speech_with_params(test_phrase, &voice, &lang, 1.5, pcm_tx).await;
+            let _ = tokio::task::spawn_blocking(move || speaker_handle.join()).await;
+
+            if !cancel_signal.load(Ordering::Relaxed) {
                 let _ = tx.send(UiEvent::AudioPlaybackFinished).await;
             }
         });

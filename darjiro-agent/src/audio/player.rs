@@ -37,7 +37,7 @@ impl AudioPlayer {
                 if let Ok(sink) = Sink::try_new(&stream_handle) {
                     let sink = Arc::new(sink);
                     *active_sink_clone.lock().unwrap() = Some(Arc::clone(&sink));
-                    let sample_rate = 24000;
+                    let sample_rate = 48000;
                     let channels = 1;
 
                     while let Some(pcm_bytes) = pcm_rx.blocking_recv() {

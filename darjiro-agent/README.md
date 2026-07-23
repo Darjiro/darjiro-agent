@@ -10,10 +10,11 @@ Orquestador principal del **Asistente de Hábitos y Hogar Darjiro**, diseñado p
 │                                                                        │
 │  1. AudioRecorder (cpal)       ──► Captura Micrófono (16kHz Mono)      │
 │  2. SherpaSttClient (HTTP)     ──► STT Server (FastAPI / Sherpa-ONNX)  │
-│  3. OllamaClient (HTTP Stream) ──► Mac Mini M4 (Gemma 3 / Qwen)        │
+│  3. OllamaClient (HTTP Stream) ──► Mac Mini M4 (Qwen / Gemma 3)        │
 │  4. TwoPhaseTextSplitter       ──► Fase 1 (300ms) + Fase 2 (Continuo)  │
-│  5. VibeVoiceClient (WS Stream)──► TTS Server (VibeVoice 0.5B)         │
-│  6. Audio Player (rodio)       ──► Reproducción por Altavoz en Vivo 🔊 │
+│  5. VibeVoiceClient (WS Stream)──► TTS Server (Kokoro ONNX 82M 48kHz)  │
+│  6. Audio Player (rodio)       ──► Reproducción a 48kHz Nactivo 🔊     │
+│  7. SettingsModal (egui GUI)   ──► Ajustes visuales en settings.json   │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -22,10 +23,10 @@ Orquestador principal del **Asistente de Hábitos y Hogar Darjiro**, diseñado p
 ## ⚡ Características Clave
 
 * **Pipeline Ultra-Low Latency (~300ms):** Estrategia de 2 fases. La **Fase 1** extrae la primera oración para iniciar la reproducción de voz en ~300ms, mientras la **Fase 2** procesa el resto del texto sin cortes ni amontonamientos.
-* **Microservicios Desacoplados:** Delegación pesada de modelos IA a servicios externos (Mac Mini M4 / Servidores dedicados).
-* **Auto-Wake-on-Demand (macOS):** Realiza un ping TCP al puerto 22 (SSH) del Mac Mini antes de cada consulta para activar la función *Bonjour Sleep Proxy* por red si el Mac está suspendido.
-* **Remuestreo Dinámico de Audio:** Captura a la tasa nativa del micrófono del sistema (44.1kHz / 48kHz, etc.) y realiza un resample dinámico por interpolación lineal a 16kHz Mono al finalizar la grabación (`stop_recording()`) antes de enviarlo al STT.
-* **Sanitización de Texto:** Limpieza automática de Markdown (`*`, `**`, `#`) y emojis antes de enviar el texto al TTS para evitar ruidos de lectura.
+* **Kokoro TTS 48kHz Nactivo:** Integración streaming con servidor Kokoro ONNX emitiendo a 48,000 Hz nativos para máxima nitidez de audio sin filtros distorsionados.
+* **Control de Voz e Idioma desde la GUI:** Ajustes en tiempo real de voz (`bm_george`, `am_adam`, `em_alex`, `af_sky`, `jarvis`), idioma de fonética y modo razonamiento `think` (ON/OFF).
+* **Auto-Save de Ajustes (`settings.json`):** Persistencia de configuración gráfica de usuario.
+* **Auto-Wake-on-Demand (macOS):** Ping SSH/TCP al Mac Mini antes de cada consulta para activar el equipo en red.
 
 ---
 
@@ -34,28 +35,32 @@ Orquestador principal del **Asistente de Hábitos y Hogar Darjiro**, diseñado p
 ```text
 src/
 ├── main.rs                 # Punto de entrada de la aplicación GUI (eframe / egui)
-├── app.rs                  # Máquina de estados global (Idle, Listening, Thinking, Speaking)
-├── config.rs               # Carga de variables de entorno (.env)
+├── app.rs                  # Coordinador de interfaz gráfica egui
+├── config.rs               # Carga de variables de entorno (.env) y settings.json
 ├── lib.rs                  # Exportación modular de librerías del proyecto
 │
-├── audio/                  # Módulo de Audio y Reconocimiento de Voz
+├── audio/                  # Módulo de Audio y Reproducción
 │   ├── capture.rs          # Grabación de micrófono con cpal y resample a 16kHz
+│   ├── player.rs           # Reproductor PCM a 48kHz desacoplado con rodio
 │   └── stt.rs              # Cliente HTTP para SherpaSttClient (Sherpa-ONNX /transcribe)
 │
 ├── brain/                  # Módulo de Inteligencia Artificial (LLM)
-│   └── ollama_client.rs    # Cliente HTTP/Streaming para Ollama (/api/chat)
+│   └── ollama_client.rs    # Cliente HTTP/Streaming para Ollama (/api/chat) con opción think
+│
+├── orchestrator/           # Orquestador del Pipeline de Voz
+│   └── agent_pipeline.rs   # Pipeline desacoplado (Mic -> STT -> Ollama -> Splitter -> TTS -> Player)
 │
 ├── tts/                    # Módulo de Síntesis de Voz
-│   └── vibe_voice.rs       # Cliente WebSocket streaming para VibeVoice (/stream)
+│   └── vibe_voice.rs       # Cliente WebSocket streaming para Kokoro/VibeVoice (/stream)
 │
-├── utils/                  # Utilidades y Procesadores Desacoplados
-│   └── text_processor.rs   # Splitter de 2 Fases y limpiador de Markdown/Emojis
+├── ui/                     # Componentes Visuales de egui
+│   ├── avatar.rs           # Avatar animado del agente
+│   ├── settings_modal.rs   # Modal táctil de configuración (Voz, Idioma, Think, Probar Voz)
+│   ├── theme.rs            # Tema y paleta de colores
+│   └── widgets.rs          # Widgets informativos y botones
 │
-└── bin/                    # Executables independientes para pruebas de integración
-    ├── test_mic_pipeline.rs# Demo interactiva completa (Mic -> STT -> LLM -> TTS -> Altavoz)
-    ├── test_ollama.rs      # Prueba aislada de conexión con Ollama en el Mac Mini
-    ├── test_tts.rs         # Prueba aislada de streaming WebSocket con VibeVoice
-    └── test_record_wav.rs  # Prueba aislada de captura de micrófono a archivo WAV
+└── utils/                  # Utilidades y Procesadores
+    └── text_processor.rs   # Splitter de 2 Fases y limpiador de Markdown/Emojis
 ```
 
 ---
@@ -66,19 +71,17 @@ Crea un archivo `.env` en la raíz del proyecto basándote en la plantilla `.env
 
 ```env
 OLLAMA_URL=http://192.168.1.188:11434
-OLLAMA_MODEL=gemma3:4b
+OLLAMA_MODEL=qwen2.5:4b
 MAC_MINI_MAC=1c:f6:4c:36:9c:d6
 STT_URL=http://localhost:8001/transcribe
 TTS_WS_URL=ws://127.0.0.1:8002/stream
-TTS_VOICE=sp-Spk1_man
+TTS_VOICE=bm_george
 ```
 
 ---
 
-## 🚀 Ejecución de Pruebas
-
-Para probar la interacción completa por micrófono e IA en tiempo real:
+## 🚀 Ejecución de la Aplicación
 
 ```bash
-cargo run --bin test_mic_pipeline
+cargo run --release
 ```

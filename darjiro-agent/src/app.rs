@@ -1,8 +1,8 @@
 use crate::config::Config;
 pub use crate::orchestrator::agent_pipeline::{AgentPipeline, AgentState, UiEvent};
-use crate::ui::avatar::AvatarWidget;
+use crate::ui::main_view::draw_main_view;
+use crate::ui::settings_modal::SettingsModal;
 use crate::ui::theme::Theme;
-use crate::ui::widgets::draw_info_panel;
 use eframe::egui;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -13,6 +13,7 @@ pub struct AgentApp {
     pub last_speech_text: String,
     pub start_time: std::time::Instant,
 
+    settings_modal: SettingsModal,
     pipeline: Arc<AgentPipeline>,
     ui_event_rx: mpsc::Receiver<UiEvent>,
     ui_event_tx: mpsc::Sender<UiEvent>,
@@ -22,27 +23,28 @@ impl AgentApp {
     pub fn new(config: Config) -> Self {
         let (ui_event_tx, ui_event_rx) = mpsc::channel(100);
         let pipeline = Arc::new(AgentPipeline::new(&config));
+        let settings_modal = SettingsModal::new();
 
         Self {
             state: AgentState::Idle,
             config,
             last_speech_text: String::new(),
             start_time: std::time::Instant::now(),
+            settings_modal,
             pipeline,
             ui_event_rx,
             ui_event_tx,
         }
     }
-
-    fn start_voice_interaction(&mut self) {
-        self.pipeline.run_voice_interaction(self.ui_event_tx.clone());
-    }
 }
 
 impl eframe::App for AgentApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // 1. Aplicar tema visual oscuro de alta gama
+        Theme::apply(ctx);
         ctx.request_repaint();
 
+        // 2. Procesar eventos asíncronos recibidos en la cola UI
         while let Ok(event) = self.ui_event_rx.try_recv() {
             match event {
                 UiEvent::StateChanged(new_state) => self.state = new_state,
@@ -56,89 +58,25 @@ impl eframe::App for AgentApp {
         let elapsed_seconds = self.start_time.elapsed().as_secs_f64();
         let frame = egui::Frame::default().fill(Theme::bg_color());
 
+        // 3. Renderizar vista principal y modal de ajustes desacoplados
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    let avatar = AvatarWidget {
-                        state: &self.state,
-                    };
-                    avatar.ui(ui, elapsed_seconds);
-                });
+            draw_main_view(
+                ui,
+                &self.state,
+                &self.last_speech_text,
+                elapsed_seconds,
+                &mut self.settings_modal,
+                &mut self.config.settings,
+                &self.pipeline,
+                &self.ui_event_tx,
+            );
 
-                ui.add_space(20.0);
-                draw_info_panel(ui, &self.state, &self.last_speech_text);
-            });
-
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                ui.add_space(15.0);
-
-                if self.state == AgentState::Idle || matches!(self.state, AgentState::Error(_)) {
-                    ui.vertical_centered(|ui| {
-                        if ui
-                            .add_sized(
-                                [300.0, 45.0],
-                                egui::Button::new(
-                                    egui::RichText::new("🎙️ Hablar con Darjiro")
-                                        .size(18.0)
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(egui::Color32::from_rgb(67, 97, 238))
-                                .rounding(10.0),
-                            )
-                            .clicked()
-                        {
-                            self.start_voice_interaction();
-                        }
-                    });
-                } else {
-                    ui.vertical_centered(|ui| {
-                        ui.horizontal(|ui| {
-                            let total_width = 310.0;
-                            let left_padding = (ui.available_width() - total_width) / 2.0;
-                            if left_padding > 0.0 {
-                                ui.add_space(left_padding);
-                            }
-
-                            let status_text = match &self.state {
-                                AgentState::Listening => "🎙️ Escuchando...",
-                                AgentState::Thinking => "🧠 Pensando...",
-                                AgentState::Speaking(_) => "🔊 Hablando...",
-                                _ => "",
-                            };
-
-                            ui.add_sized(
-                                [180.0, 45.0],
-                                egui::Button::new(
-                                    egui::RichText::new(status_text)
-                                        .size(16.0)
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .fill(egui::Color32::from_rgb(100, 100, 120))
-                                .rounding(10.0),
-                            );
-
-                            ui.add_space(10.0);
-
-                            if ui
-                                .add_sized(
-                                    [120.0, 45.0],
-                                    egui::Button::new(
-                                        egui::RichText::new("⏹ Detener")
-                                            .size(16.0)
-                                            .color(egui::Color32::WHITE),
-                                    )
-                                    .fill(egui::Color32::from_rgb(220, 53, 69))
-                                    .rounding(10.0),
-                                )
-                                .clicked()
-                            {
-                                self.pipeline.cancel();
-                                self.state = AgentState::Idle;
-                            }
-                        });
-                    });
-                }
-            });
+            self.settings_modal.show(
+                ctx,
+                &mut self.config.settings,
+                &self.pipeline,
+                &self.ui_event_tx,
+            );
         });
     }
 }
