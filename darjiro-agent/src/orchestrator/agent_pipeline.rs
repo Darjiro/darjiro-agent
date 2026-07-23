@@ -55,6 +55,7 @@ impl AgentPipeline {
     }
 
     pub fn cancel(&self) {
+        println!("[PIPELINE LOG] Cancelación solicitada por el usuario.");
         self.cancel_signal.store(true, Ordering::Relaxed);
         self.audio_player.stop();
     }
@@ -86,15 +87,18 @@ impl AgentPipeline {
             let samples = tokio::task::spawn_blocking(move || {
                 let stream = match recorder.start_recording() {
                     Ok(s) => s,
-                    Err(_) => return Vec::new(),
+                    Err(e) => {
+                        eprintln!("[FLOW ERROR] No se pudo abrir micrófono: {}", e);
+                        return Vec::new();
+                    }
                 };
 
                 recorder.wait_for_speech_end(
                     std::time::Duration::from_millis(1500),
-                    std::time::Duration::from_secs(20),
+                    std::time::Duration::from_secs(15),
                 );
 
-                std::thread::sleep(std::time::Duration::from_millis(300));
+                std::thread::sleep(std::time::Duration::from_millis(200));
                 let s = recorder.stop_recording();
                 drop(stream);
                 s
@@ -107,22 +111,24 @@ impl AgentPipeline {
                 return;
             }
 
-            println!("[FLOW LOG 2] Transcribiendo...");
+            println!("[FLOW LOG 2] Transcribiendo con Sherpa/Whisper STT...");
             let _ = tx.send(UiEvent::StateChanged(AgentState::Thinking)).await;
             let prompt = match stt.transcribe(&samples).await {
                 Ok(text) => text,
                 Err(e) => {
+                    eprintln!("[FLOW ERROR] Error en STT: {}", e);
                     let _ = tx.send(UiEvent::ErrorOccurred(e.to_string())).await;
                     return;
                 }
             };
 
             if cancel_signal.load(Ordering::Relaxed) || prompt.is_empty() {
+                println!("[FLOW LOG] Transcripción vacía o cancelada.");
                 let _ = tx.send(UiEvent::StateChanged(AgentState::Idle)).await;
                 return;
             }
 
-            println!("[FLOW LOG 3] Pregunta: \"{}\"", prompt);
+            println!("[FLOW LOG 3] Pregunta reconocida: \"{}\"", prompt);
             let _ = tx.send(UiEvent::TextRecognized(prompt.clone())).await;
 
             let system_prompt = "Eres Darjiro, un asistente personal amigable para el hogar. Responde de forma clara y conversacional sin usar listas, viñetas, emojis ni formato markdown.";
@@ -179,6 +185,7 @@ impl AgentPipeline {
             {
                 Ok(t) => t,
                 Err(e) => {
+                    eprintln!("[FLOW ERROR] Error en Ollama LLM: {}", e);
                     let _ = tx.send(UiEvent::ErrorOccurred(e.to_string())).await;
                     return;
                 }
@@ -192,14 +199,13 @@ impl AgentPipeline {
             let _ = tokio::task::spawn_blocking(move || speaker_handle.join()).await;
 
             if !cancel_signal.load(Ordering::Relaxed) {
-                println!("[FLOW COMPLETE] Volviendo la interfaz a IDLE automáticamente!");
+                println!("[FLOW COMPLETE] ¡Respuesta completada! Volviendo a Idle.");
                 let _ = tx.send(UiEvent::ResponseReceived(response_text)).await;
                 let _ = tx.send(UiEvent::AudioPlaybackFinished).await;
             }
         });
     }
 
-    /// Reproduce una prueba corta de voz sin pasar por el LLM
     pub fn preview_voice(&self, settings: &AppSettings, tx: mpsc::Sender<UiEvent>) {
         self.cancel_signal.store(false, Ordering::Relaxed);
         self.audio_player.stop();

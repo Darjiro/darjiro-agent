@@ -56,6 +56,8 @@ impl SherpaSttClient {
         let stt_res: SttResponse = response.json().await?;
         Ok(stt_res.text.trim().to_string())
     }
+
+
 }
 
 /// Genera el buffer WAV PCM 16-bit Int a 16000Hz idéntico a test_record_wav.rs

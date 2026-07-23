@@ -1,7 +1,7 @@
 use eframe::egui;
 
-#[derive(Debug, Clone)]
-pub struct Dot {
+#[derive(Debug, Clone, Copy)]
+pub struct Particle3D {
     pub x: f32,
     pub y: f32,
     pub z: f32,
@@ -55,10 +55,58 @@ pub fn radius_scale(size: f32, pow: f32) -> f32 {
     (size / 300.0).powf(pow)
 }
 
-/// Pinta la lista de puntos z-sorted en el Painter de egui con efecto neón
-pub fn paint_dots(painter: &egui::Painter, mut dots: Vec<Dot>, color_accent: egui::Color32, r_min: f32) {
+/// Interpolación lineal de Partículas 3D
+pub fn lerp_particle(a: &Particle3D, b: &Particle3D, t: f32) -> Particle3D {
+    Particle3D {
+        x: a.x + (b.x - a.x) * t,
+        y: a.y + (b.y - a.y) * t,
+        z: a.z + (b.z - a.z) * t,
+        r: a.r + (b.r - a.r) * t,
+        white: a.white + (b.white - a.white) * t,
+        alpha: a.alpha + (b.alpha - a.alpha) * t,
+    }
+}
+
+/// Curva suave de animación (smoothstep)
+pub fn smooth_step(t: f32) -> f32 {
+    let clamped = t.clamp(0.0, 1.0);
+    clamped * clamped * (3.0 - 2.0 * clamped)
+}
+
+struct ProjectedDot {
+    px: f32,
+    py: f32,
+    pz: f32,
+    r: f32,
+    white: f32,
+    alpha: f32,
+}
+
+/// Pinta las partículas 3D proyectándolas a 2D y ordenándolas por profundidad Z
+pub fn paint_particles(
+    painter: &egui::Painter,
+    particles: &[Particle3D],
+    pt: &Projector,
+    color_accent: egui::Color32,
+    r_min: f32,
+) {
+    let mut dots: Vec<ProjectedDot> = particles
+        .iter()
+        .map(|p| {
+            let (px, py, pz) = pt(p.x, p.y, p.z);
+            ProjectedDot {
+                px,
+                py,
+                pz,
+                r: p.r,
+                white: p.white,
+                alpha: p.alpha,
+            }
+        })
+        .collect();
+
     // Ordenar por profundidad Z (lejano -> cercano)
-    dots.sort_by(|a, b| a.z.partial_cmp(&b.z).unwrap_or(std::cmp::Ordering::Equal));
+    dots.sort_by(|a, b| a.pz.partial_cmp(&b.pz).unwrap_or(std::cmp::Ordering::Equal));
 
     for d in dots {
         if d.alpha < 0.02 {
@@ -66,10 +114,9 @@ pub fn paint_dots(painter: &egui::Painter, mut dots: Vec<Dot>, color_accent: egu
         }
 
         let radius = d.r.max(r_min);
-        let depth_factor = (d.z / 100.0).clamp(-1.0, 1.0);
+        let depth_factor = (d.pz / 100.0).clamp(-1.0, 1.0);
         let alpha = (d.alpha * (0.6 + 0.4 * depth_factor)).clamp(0.05, 1.0);
 
-        // Inversión de valor para tema oscuro (estilo thinking-orbs)
         let w = d.white.clamp(0.0, 1.0);
         let inv_w = 1.0 - w;
 
@@ -78,6 +125,6 @@ pub fn paint_dots(painter: &egui::Painter, mut dots: Vec<Dot>, color_accent: egu
         let b = (color_accent.b() as f32 * inv_w + 255.0 * w) as u8;
 
         let color = egui::Color32::from_rgba_unmultiplied(r, g, b, (alpha * 255.0) as u8);
-        painter.circle_filled(egui::pos2(d.x, d.y), radius, color);
+        painter.circle_filled(egui::pos2(d.px, d.py), radius, color);
     }
 }

@@ -13,16 +13,16 @@ impl SettingsModal {
     }
 
     pub fn draw_gear_button(&mut self, ui: &mut egui::Ui) {
-        if ui
-            .add_sized(
-                [40.0, 40.0],
-                egui::Button::new(egui::RichText::new("⚙️").size(20.0)),
-            )
-            .clicked()
-        {
+        let button = egui::Button::new(egui::RichText::new("⚙").size(16.0).color(egui::Color32::from_rgb(203, 213, 225)))
+            .fill(egui::Color32::from_rgb(30, 41, 59))
+            .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(51, 65, 85)))
+            .rounding(18.0);
+
+        if ui.add_sized([36.0, 36.0], button).clicked() {
             self.show_modal = !self.show_modal;
         }
     }
+
 
     pub fn show(
         &mut self,

@@ -1,5 +1,7 @@
 use crate::config::Config;
 pub use crate::orchestrator::agent_pipeline::{AgentPipeline, AgentState, UiEvent};
+use crate::ui::avatar::enginev2::presets::OrbState;
+use crate::ui::avatar::enginev2::system::AvatarSystemV2;
 use crate::ui::main_view::draw_main_view;
 use crate::ui::settings_modal::SettingsModal;
 use crate::ui::theme::Theme;
@@ -13,6 +15,7 @@ pub struct AgentApp {
     pub last_speech_text: String,
     pub start_time: std::time::Instant,
 
+    avatar_system: AvatarSystemV2,
     settings_modal: SettingsModal,
     pipeline: Arc<AgentPipeline>,
     ui_event_rx: mpsc::Receiver<UiEvent>,
@@ -24,12 +27,14 @@ impl AgentApp {
         let (ui_event_tx, ui_event_rx) = mpsc::channel(100);
         let pipeline = Arc::new(AgentPipeline::new(&config));
         let settings_modal = SettingsModal::new();
+        let avatar_system = AvatarSystemV2::new(OrbState::Composing);
 
         Self {
             state: AgentState::Idle,
             config,
             last_speech_text: String::new(),
             start_time: std::time::Instant::now(),
+            avatar_system,
             settings_modal,
             pipeline,
             ui_event_rx,
@@ -46,23 +51,36 @@ impl eframe::App for AgentApp {
 
         // 2. Procesar eventos asíncronos recibidos en la cola UI
         while let Ok(event) = self.ui_event_rx.try_recv() {
-            match event {
-                UiEvent::StateChanged(new_state) => self.state = new_state,
-                UiEvent::TextRecognized(text) => self.last_speech_text = format!("Tú: \"{}\"", text),
-                UiEvent::ResponseReceived(text) => self.last_speech_text = format!("Darjiro: \"{}\"", text),
-                UiEvent::AudioPlaybackFinished => self.state = AgentState::Idle,
-                UiEvent::ErrorOccurred(err) => self.state = AgentState::Error(err),
+            match &event {
+                UiEvent::StateChanged(new_state) => {
+                    self.state = new_state.clone();
+                }
+                UiEvent::TextRecognized(text) => {
+                    self.last_speech_text = format!("Tú: \"{}\"", text);
+                }
+                UiEvent::ResponseReceived(text) => {
+                    self.last_speech_text = format!("Darjiro: \"{}\"", text);
+                }
+                UiEvent::AudioPlaybackFinished => {
+                    self.state = AgentState::Idle;
+                }
+                UiEvent::ErrorOccurred(err) => {
+                    self.state = AgentState::Error(err.clone());
+                }
             }
         }
 
         let elapsed_seconds = self.start_time.elapsed().as_secs_f64();
-        let frame = egui::Frame::default().fill(Theme::bg_color());
+        let frame = egui::Frame::none()
+            .fill(Theme::bg_color())
+            .inner_margin(egui::Margin::same(20.0));
 
         // 3. Renderizar vista principal y modal de ajustes desacoplados
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
             draw_main_view(
                 ui,
                 &self.state,
+                &mut self.avatar_system,
                 &self.last_speech_text,
                 elapsed_seconds,
                 &mut self.settings_modal,
