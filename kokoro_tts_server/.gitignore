@@ -1,0 +1,14 @@
+generate_*
+muestras_voces
+
+# Virtual Environment
+.venv/
+env/
+venv/
+
+# Python Cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+test_intonation.py

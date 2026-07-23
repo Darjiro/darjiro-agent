@@ -38,7 +38,7 @@ def get_jarvis_voice() -> torch.Tensor:
     if "jarvis" not in BLENDED_VOICES:
         BLENDED_VOICES["jarvis"] = blend_voices(
             ["em_alex", "am_adam"],
-            [0.6, 0.4]
+            [0.5, 0.5]
         )
     return BLENDED_VOICES["jarvis"]
 
@@ -66,8 +66,9 @@ def get_pipeline(lang_code: str = "e") -> KPipeline:
 
 class TextRequest(BaseModel):
     text: str
-    voice: Optional[str] = "ef_dora"
+    voice: Optional[str] = "bm_george"
     speed: Optional[float] = 1.0
+    lang: Optional[str] = "e"
 
 @app.get("/voices")
 def list_voices():
@@ -77,14 +78,12 @@ def list_voices():
     return {"voices": sorted(all_voices)}
 
 @app.post("/tts")
-@app.post("/synthesize")
 def synthesize(request: TextRequest):
-    voice = request.voice or "ef_dora"
-    print(f"[DEBUG] voice={repr(voice)}, text={repr(request.text[:30])}")
+    voice = request.voice or "bm_george"
+    lang_code = request.lang or "e"
+    print(f"[DEBUG] voice={repr(voice)}, lang_code={lang_code}, text={repr(request.text[:30])}")
 
     is_blended = voice == "jarvis"
-    lang_code = "e" if is_blended else voice[0].lower()
-    print(f"[DEBUG] is_blended={is_blended}, lang_code={lang_code}")
 
     try:
         pipeline = get_pipeline(lang_code)
@@ -119,10 +118,11 @@ async def websocket_stream(ws: WebSocket) -> None:
     text = ws.query_params.get("text", "")
     voice_param = ws.query_params.get("voice")
     speed_param = ws.query_params.get("speed")
+    lang_param = ws.query_params.get("lang") or ws.query_params.get("lang_code")
 
-    voice = voice_param or "ef_dora"
+    voice = voice_param or "bm_george"
+    lang_code = lang_param or "e"
     is_blended = voice == "jarvis"
-    lang_code = "e" if is_blended else voice[0].lower()
 
     try:
         speed = float(speed_param) if speed_param else 1.0
@@ -145,6 +145,18 @@ async def websocket_stream(ws: WebSocket) -> None:
     try:
         loop = asyncio.get_event_loop()
 
+        def resample_24k_to_48k(audio_np: np.ndarray) -> np.ndarray:
+            if len(audio_np) == 0:
+                return audio_np
+            x_old = np.arange(len(audio_np))
+            x_new = np.linspace(0, len(audio_np) - 1, len(audio_np) * 2)
+            audio_48k = np.interp(x_new, x_old, audio_np)
+            fade_len = min(480, len(audio_48k) // 10)
+            if fade_len > 0:
+                audio_48k[:fade_len] *= np.linspace(0.0, 1.0, fade_len)
+                audio_48k[-fade_len:] *= np.linspace(1.0, 0.0, fade_len)
+            return audio_48k
+
         def generate_chunks():
             chunks = []
             for _, _, audio in pipeline(text, voice=voice_tensor, speed=speed):
@@ -153,7 +165,8 @@ async def websocket_stream(ws: WebSocket) -> None:
                         audio = audio.detach().cpu().numpy()
                     audio_np = np.asarray(audio)
                     audio_np = np.clip(audio_np, -1.0, 1.0)
-                    audio_int16 = (audio_np * 32767).astype(np.int16)
+                    audio_48k = resample_24k_to_48k(audio_np)
+                    audio_int16 = (audio_48k * 32767).astype(np.int16)
                     chunks.append(audio_int16.tobytes())
             return chunks
 
