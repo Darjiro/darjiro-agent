@@ -3,6 +3,13 @@ import io
 import os
 from pathlib import Path
 from typing import Dict, Optional
+
+# Configurar directorio local ./models para guardar el modelo kokoro y sus voces
+MODELS_DIR = Path(__file__).parent / "models"
+MODELS_DIR.mkdir(exist_ok=True)
+os.environ["HF_HOME"] = str(MODELS_DIR)
+os.environ["TORCH_HOME"] = str(MODELS_DIR)
+
 import numpy as np
 import soundfile as sf
 import torch

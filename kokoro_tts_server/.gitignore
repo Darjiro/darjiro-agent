@@ -1,5 +1,6 @@
 generate_*
 muestras_voces
+models/*
 
 # Virtual Environment
 .venv/

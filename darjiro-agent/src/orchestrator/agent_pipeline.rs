@@ -131,7 +131,7 @@ impl AgentPipeline {
             println!("[FLOW LOG 3] Pregunta reconocida: \"{}\"", prompt);
             let _ = tx.send(UiEvent::TextRecognized(prompt.clone())).await;
 
-            let system_prompt = "Eres Darjiro, un asistente personal amigable para el hogar. Responde de forma clara y conversacional sin usar listas, viñetas, emojis ni formato markdown.";
+            let system_prompt = "Eres Darjiro, un asistente personal amigable para el hogar. Responde SIEMPRE en el MISMO IDIOMA en el que el usuario te habla (si te habla en inglés, responde en inglés; si te habla en español, en español). Responde de forma clara, breve y conversacional sin usar listas, viñetas, emojis ni formato markdown.";
 
             let (sentence_tx, mut sentence_rx) = mpsc::channel::<String>(50);
             let (pcm_tx, pcm_rx) = mpsc::channel::<Vec<u8>>(500);
