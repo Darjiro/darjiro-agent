@@ -2,6 +2,7 @@ use crate::config::Config;
 pub use crate::orchestrator::agent_pipeline::{AgentPipeline, AgentState, UiEvent};
 use crate::ui::avatar::enginev2::presets::OrbState;
 use crate::ui::avatar::enginev2::system::AvatarSystemV2;
+use crate::ui::english_hub::EnglishHubView;
 use crate::ui::main_view::draw_main_view;
 use crate::ui::settings_modal::SettingsModal;
 use crate::ui::theme::Theme;
@@ -9,12 +10,20 @@ use eframe::egui;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub enum ActiveTab {
+    MainAvatar,
+    EnglishHub,
+}
+
 pub struct AgentApp {
     pub state: AgentState,
     pub config: Config,
     pub last_speech_text: String,
     pub start_time: std::time::Instant,
 
+    pub active_tab: ActiveTab,
+    english_hub: EnglishHubView,
     avatar_system: AvatarSystemV2,
     settings_modal: SettingsModal,
     pipeline: Arc<AgentPipeline>,
@@ -28,12 +37,15 @@ impl AgentApp {
         let pipeline = Arc::new(AgentPipeline::new(&config));
         let settings_modal = SettingsModal::new();
         let avatar_system = AvatarSystemV2::new(OrbState::Composing);
+        let english_hub = EnglishHubView::new();
 
         Self {
             state: AgentState::Idle,
             config,
             last_speech_text: String::new(),
             start_time: std::time::Instant::now(),
+            active_tab: ActiveTab::MainAvatar,
+            english_hub,
             avatar_system,
             settings_modal,
             pipeline,
@@ -73,21 +85,37 @@ impl eframe::App for AgentApp {
         let elapsed_seconds = self.start_time.elapsed().as_secs_f64();
         let frame = egui::Frame::none()
             .fill(Theme::bg_color())
-            .inner_margin(egui::Margin::same(20.0));
+            .inner_margin(egui::Margin::same(12.0));
 
         // 3. Renderizar vista principal y modal de ajustes desacoplados
         egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
-            draw_main_view(
-                ui,
-                &self.state,
-                &mut self.avatar_system,
-                &self.last_speech_text,
-                elapsed_seconds,
-                &mut self.settings_modal,
-                &mut self.config.settings,
-                &self.pipeline,
-                &self.ui_event_tx,
-            );
+            // Barra de Pestañas Superior
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.active_tab, ActiveTab::MainAvatar, "🤖 Asistente V2");
+                ui.add_space(8.0);
+                ui.selectable_value(&mut self.active_tab, ActiveTab::EnglishHub, "🇬🇧 Racha de Inglés");
+            });
+
+            ui.add_space(10.0);
+
+            match self.active_tab {
+                ActiveTab::MainAvatar => {
+                    draw_main_view(
+                        ui,
+                        &self.state,
+                        &mut self.avatar_system,
+                        &self.last_speech_text,
+                        elapsed_seconds,
+                        &mut self.settings_modal,
+                        &mut self.config.settings,
+                        &self.pipeline,
+                        &self.ui_event_tx,
+                    );
+                }
+                ActiveTab::EnglishHub => {
+                    self.english_hub.ui(ui);
+                }
+            }
 
             self.settings_modal.show(
                 ctx,
