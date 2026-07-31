@@ -10,10 +10,13 @@ use eframe::egui;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
+use crate::ui::reminders_hub::RemindersHubView;
+
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum ActiveTab {
     MainAvatar,
     EnglishHub,
+    RemindersHub,
 }
 
 pub struct AgentApp {
@@ -24,6 +27,7 @@ pub struct AgentApp {
 
     pub active_tab: ActiveTab,
     english_hub: EnglishHubView,
+    reminders_hub: RemindersHubView,
     avatar_system: AvatarSystemV2,
     settings_modal: SettingsModal,
     pipeline: Arc<AgentPipeline>,
@@ -38,6 +42,13 @@ impl AgentApp {
         let settings_modal = SettingsModal::new();
         let avatar_system = AvatarSystemV2::new(OrbState::Composing);
         let english_hub = EnglishHubView::new();
+        let reminders_hub = RemindersHubView::new();
+
+        // Iniciar el ProactiveRunner en segundo plano con Ollama LLM + ThinkMode
+        crate::orchestrator::proactive_runner::ProactiveRunner::start(
+            Arc::clone(&pipeline),
+            ui_event_tx.clone(),
+        );
 
         Self {
             state: AgentState::Idle,
@@ -46,6 +57,7 @@ impl AgentApp {
             start_time: std::time::Instant::now(),
             active_tab: ActiveTab::MainAvatar,
             english_hub,
+            reminders_hub,
             avatar_system,
             settings_modal,
             pipeline,
@@ -99,33 +111,41 @@ impl eframe::App for AgentApp {
 
         // 3. Renderizar vista principal y modal de ajustes desacoplados
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            // Barra de Pestañas Superior
+            // Barra de Pestañas Superior Integrada
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.active_tab, ActiveTab::MainAvatar, "🤖 Asistente V2");
                 ui.add_space(8.0);
                 ui.selectable_value(&mut self.active_tab, ActiveTab::EnglishHub, "🇬🇧 Racha de Inglés");
+                ui.add_space(8.0);
+                ui.selectable_value(&mut self.active_tab, ActiveTab::RemindersHub, "⏰ Recordatorios");
             });
 
-            ui.add_space(10.0);
+            ui.add_space(6.0);
 
-            match self.active_tab {
-                ActiveTab::MainAvatar => {
-                    draw_main_view(
-                        ui,
-                        &self.state,
-                        &mut self.avatar_system,
-                        &self.last_speech_text,
-                        elapsed_seconds,
-                        &mut self.settings_modal,
-                        &mut self.config.settings,
-                        &self.pipeline,
-                        &self.ui_event_tx,
-                    );
+            // Evitar recrear instancias de Taffy renderizando ambas pero ocultando la inactiva con ui.add_enabled_ui o condicional ui limpia
+            ui.allocate_ui(ui.available_size(), |ui| {
+                match self.active_tab {
+                    ActiveTab::MainAvatar => {
+                        draw_main_view(
+                            ui,
+                            &self.state,
+                            &mut self.avatar_system,
+                            &self.last_speech_text,
+                            elapsed_seconds,
+                            &mut self.settings_modal,
+                            &mut self.config.settings,
+                            &self.pipeline,
+                            &self.ui_event_tx,
+                        );
+                    }
+                    ActiveTab::EnglishHub => {
+                        self.english_hub.ui(ui);
+                    }
+                    ActiveTab::RemindersHub => {
+                        self.reminders_hub.ui(ui);
+                    }
                 }
-                ActiveTab::EnglishHub => {
-                    self.english_hub.ui(ui);
-                }
-            }
+            });
 
             self.settings_modal.show(
                 &ctx,

@@ -1,9 +1,9 @@
 {
   "days": {
     "2026-07-30": {
-      "shadow": false,
+      "lines": false,
       "forum": false,
-      "lines": false
+      "shadow": true
     }
   }
 }

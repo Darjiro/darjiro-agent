@@ -2,8 +2,10 @@ use crate::config::AppSettings;
 use crate::orchestrator::agent_pipeline::{AgentPipeline, AgentState, UiEvent};
 use crate::ui::avatar::enginev2::system::AvatarSystemV2;
 use crate::ui::settings_modal::SettingsModal;
-use crate::ui::widgets::{draw_clean_header, draw_info_panel};
+use crate::ui::theme::Theme;
+use crate::ui::widgets::draw_clean_header;
 use eframe::egui;
+use egui_taffy::bg::simple::{TuiBackground, TuiBuilderLogicWithBackground};
 use egui_taffy::{tui, TuiBuilderLogic};
 use taffy::prelude::{auto, length, percent, AlignItems, FlexDirection, Size, Style};
 use tokio::sync::mpsc;
@@ -22,12 +24,11 @@ pub fn draw_main_view(
     let default_style = || Style {
         padding: length(4.0_f32),
         gap: length(4.0_f32),
-        flex_grow: 1.0,
         ..Default::default()
     };
 
-    // Usar Taffy Flexbox Automatico para ocupar exactamente el 100% de la altura de 480px sin espacios sobrantes
-    tui(ui, ui.id().with("main_assistant_flex"))
+    // Layout Taffy Flexbox Column que expande al 100% de la pantalla (ID estático para persistencia entre tabs)
+    tui(ui, "main_assistant_flex")
         .reserve_available_space()
         .style(Style {
             flex_direction: FlexDirection::Column,
@@ -38,7 +39,6 @@ pub fn draw_main_view(
             },
             gap: length(6.0_f32),
             padding: length(4.0_f32),
-            flex_grow: 1.0,
             ..default_style()
         })
         .show(|tui| {
@@ -80,11 +80,10 @@ pub fn draw_main_view(
                 });
             });
 
-            // 2. AVATAR 3D CENTRALIZADO (Ocupa el espacio sobrante con flex_grow = 1.0)
+            // 2. AVATAR 3D CENTRALIZADO
             tui.style(Style {
                 flex_direction: FlexDirection::Column,
                 align_items: Some(AlignItems::Center),
-                justify_content: Some(taffy::prelude::JustifyContent::Center),
                 flex_grow: 1.0,
                 size: Size {
                     width: percent(1.0_f32),
@@ -94,7 +93,7 @@ pub fn draw_main_view(
             })
             .add(|tui| {
                 tui.ui(|ui| {
-                    let avatar_size = 200.0;
+                    let avatar_size = 190.0;
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(avatar_size, avatar_size), egui::Sense::hover());
                     let painter = ui.painter_at(rect);
 
@@ -110,19 +109,62 @@ pub fn draw_main_view(
                 });
             });
 
-            // 3. TARJETA INFERIOR DE DIÁLOGO (auto, pegada abajo, sin flex_grow exagerado)
+            // 3. TARJETA INFERIOR DE DIÁLOGO IMPLEMENTADA CON TuiBackground (Espaciosa, robusta y 100% de ancho)
             tui.style(Style {
+                flex_direction: FlexDirection::Column,
+                align_items: Some(AlignItems::Stretch),
                 size: Size {
                     width: percent(1.0_f32),
-                    height: auto(),
+                    height: length(120.0_f32), // Altura un poco más grande (120px)
                 },
+                padding: length(20.0_f32),
                 flex_grow: 0.0,
                 ..default_style()
             })
-            .add(|tui| {
-                tui.ui(|ui| {
-                    draw_info_panel(ui, state, last_speech_text);
-                });
-            });
+            .bg_add(
+                TuiBackground::new()
+                    .with_background_color(egui::Color32::from_rgb(15, 23, 42))
+                    .with_border_color(egui::Color32::from_rgb(30, 41, 59))
+                    .with_border_width(1.5_f32)
+                    .with_corner_radius(14),
+                |tui| {
+                    tui.ui(|ui| {
+                        let header_title = match state {
+                            AgentState::Idle => "ASISTENTE DARJIRO",
+                            AgentState::Listening => "ESCUCHANDO VOZ",
+                            AgentState::Thinking => "PROCESANDO RESPUESTA",
+                            AgentState::Speaking(_) => "DARJIRO HABLANDO",
+                            AgentState::Error(_) => "ERROR DE SISTEMA",
+                        };
+
+                        ui.label(
+                            egui::RichText::new(header_title)
+                                .size(11.0)
+                                .monospace()
+                                .strong()
+                                .color(egui::Color32::from_rgb(129, 140, 248)),
+                        );
+                        ui.add_space(4.0);
+
+                        let text_display = if last_speech_text.is_empty() {
+                            match state {
+                                AgentState::Idle => "Presiona el botón de micrófono para iniciar.",
+                                AgentState::Listening => "Escuchando voz...",
+                                AgentState::Thinking => "Generando respuesta...",
+                                AgentState::Speaking(_) => "Reproduciendo respuesta...",
+                                AgentState::Error(err) => err.as_str(),
+                            }
+                        } else {
+                            last_speech_text
+                        };
+
+                        ui.label(
+                            egui::RichText::new(text_display)
+                                .size(15.0)
+                                .color(Theme::text_color()),
+                        );
+                    });
+                },
+            );
         });
 }

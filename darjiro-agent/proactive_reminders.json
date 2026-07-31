@@ -1,0 +1,33 @@
+{
+  "quiet_start_hour": 11,
+  "quiet_end_hour": 9,
+  "english_phrases_enabled": true,
+  "english_phrase_interval_minutes": 60,
+  "last_english_phrase_epoch": 1785468082,
+  "reminders": [
+    {
+      "id": "rem_1785467433955",
+      "title": "Poner la lengua en el paladar",
+      "message": "Recuerda colocar la lengua en el paladar por si lo olvidaste",
+      "interval_minutes": 60,
+      "enabled": true,
+      "last_triggered_epoch": 1785468082
+    },
+    {
+      "id": "rem_1785467475873",
+      "title": "Estirarte ",
+      "message": "Recuerda q pasas mucho tiempo sentado trata de estirarte",
+      "interval_minutes": 60,
+      "enabled": true,
+      "last_triggered_epoch": 1785468082
+    },
+    {
+      "id": "rem_1785468902182",
+      "title": "Levantate ",
+      "message": "Camina un poco",
+      "interval_minutes": 60,
+      "enabled": true,
+      "last_triggered_epoch": 0
+    }
+  ]
+}

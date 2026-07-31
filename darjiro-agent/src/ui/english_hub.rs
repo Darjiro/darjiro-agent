@@ -28,8 +28,8 @@ impl EnglishHubView {
             ..Default::default()
         };
 
-        // Layout Flexbox Column Ajustado para 480px Exactos sin Scroll
-        tui(ui, ui.id().with("english_hub_flex"))
+        // Layout Flexbox Column Ajustado para 480px Exactos sin Scroll (ID estático)
+        tui(ui, "english_hub_flex")
             .reserve_available_space()
             .style(Style {
                 flex_direction: FlexDirection::Column,

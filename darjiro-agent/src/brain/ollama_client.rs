@@ -2,7 +2,7 @@ use futures_util::StreamExt;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ChatMessage {
     pub role: String,
     pub content: String,
@@ -132,7 +132,6 @@ impl OllamaClient {
     {
         self.ping_ssh_wake();
 
-        let endpoint = format!("{}/api/chat", self.base_url);
         let mut messages = Vec::new();
 
         if let Some(sys) = system_prompt {
@@ -153,6 +152,41 @@ impl OllamaClient {
             stream: true,
             think: Some(think),
         };
+
+        self.execute_stream_request(request_payload, on_token).await
+    }
+
+    /// Método de streaming con historial completo de conversación
+    pub async fn stream_tokens_with_history<F>(
+        &self,
+        messages: Vec<ChatMessage>,
+        think: bool,
+        on_token: F,
+    ) -> Result<String, Box<dyn std::error::Error + Send + Sync>>
+    where
+        F: FnMut(&str),
+    {
+        self.ping_ssh_wake();
+
+        let request_payload = OllamaChatRequest {
+            model: self.model.clone(),
+            messages,
+            stream: true,
+            think: Some(think),
+        };
+
+        self.execute_stream_request(request_payload, on_token).await
+    }
+
+    async fn execute_stream_request<F>(
+        &self,
+        request_payload: OllamaChatRequest,
+        mut on_token: F,
+    ) -> Result<String, Box<dyn std::error::Error + Send + Sync>>
+    where
+        F: FnMut(&str),
+    {
+        let endpoint = format!("{}/api/chat", self.base_url);
 
         let response = self
             .client

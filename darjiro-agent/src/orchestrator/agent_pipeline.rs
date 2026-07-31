@@ -162,6 +162,11 @@ impl AgentPipeline {
 
             let system_prompt = "You are Darjiro, a friendly home AI assistant. ALWAYS reply in the EXACT SAME LANGUAGE as the user's input (if the user speaks English, respond in English; if Spanish, respond in Spanish). Keep answers clear, short, and conversational. Do not use lists, bullet points, emojis, or markdown formatting.";
 
+            // Cargar la memoria conversacional persistente
+            let mut memory = crate::brain::memory_store::MemoryStore::load();
+            memory.add_user_message(&prompt);
+            let messages_with_history = memory.get_context_messages(Some(system_prompt));
+
             let (sentence_tx, mut sentence_rx) = mpsc::channel::<String>(50);
             let (pcm_tx, pcm_rx) = mpsc::channel::<Vec<u8>>(500);
 
@@ -177,7 +182,6 @@ impl AgentPipeline {
                     if cancel_signal_tts.load(Ordering::Relaxed) {
                         break;
                     }
-                    // Detectar idioma dinámicamente para cada bloque de texto generado
                     let dynamic_lang = crate::utils::lang_detector::detect_language_code(&block);
                     println!("[TTS STREAM] Enviando bloque ('{}'): \"{}\"", dynamic_lang, block);
 
@@ -206,11 +210,9 @@ impl AgentPipeline {
                 }
             });
 
-
-
             let token_tx_clone = token_tx.clone();
             let response_text = match ollama
-                .stream_tokens_with_think(&prompt, Some(system_prompt), think, move |token| {
+                .stream_tokens_with_history(messages_with_history, think, move |token| {
                     let _ = token_tx_clone.try_send(Some(token.to_string()));
                 })
                 .await
@@ -231,7 +233,11 @@ impl AgentPipeline {
             let _ = tokio::task::spawn_blocking(move || speaker_handle.join()).await;
 
             if !cancel_signal.load(Ordering::Relaxed) {
-                println!("[FLOW COMPLETE] ¡Respuesta completada! Volviendo a Idle.");
+                println!("[FLOW COMPLETE] ¡Respuesta completada! Guardando respuesta en memoria.");
+                // Guardar respuesta del asistente en la memoria conversacional
+                let mut memory_save = crate::brain::memory_store::MemoryStore::load();
+                memory_save.add_assistant_message(&response_text);
+
                 let _ = tx.send(UiEvent::ResponseReceived(response_text)).await;
                 let _ = tx.send(UiEvent::AudioPlaybackFinished).await;
             }
@@ -263,5 +269,88 @@ impl AgentPipeline {
                 let _ = tx.send(UiEvent::AudioPlaybackFinished).await;
             }
         });
+    }
+
+    pub async fn speak_custom_prompt(&self, prompt: &str, system_prompt: &str, settings: &AppSettings, tx: mpsc::Sender<UiEvent>) {
+        self.cancel_signal.store(false, Ordering::Relaxed);
+        self.audio_player.stop();
+
+        let ollama = Arc::clone(&self.ollama_client);
+        let vibe_voice = Arc::clone(&self.vibe_voice_client);
+        let audio_player = Arc::clone(&self.audio_player);
+        let cancel_signal = Arc::clone(&self.cancel_signal);
+
+        let voice = settings.tts_voice.clone();
+        let think = settings.think;
+
+        let prompt = prompt.to_string();
+        let system_prompt = system_prompt.to_string();
+
+        let (pcm_tx, pcm_rx) = mpsc::channel::<Vec<u8>>(500);
+        let speaker_handle = audio_player.spawn_playback_thread(pcm_rx, Arc::clone(&cancel_signal));
+
+        let (sentence_tx, mut sentence_rx) = mpsc::channel::<String>(100);
+        let vibe_voice_clone = Arc::clone(&vibe_voice);
+        let pcm_tx_clone = pcm_tx.clone();
+        let cancel_signal_tts = Arc::clone(&cancel_signal);
+        let voice_clone = voice.clone();
+        let tx_tts = tx.clone();
+
+        let tts_task = tokio::spawn(async move {
+            while let Some(block) = sentence_rx.recv().await {
+                if cancel_signal_tts.load(Ordering::Relaxed) {
+                    break;
+                }
+                let dynamic_lang = crate::utils::lang_detector::detect_language_code(&block);
+                let _ = vibe_voice_clone
+                    .stream_speech_with_params(&block, &voice_clone, dynamic_lang, 1.5, pcm_tx_clone.clone(), Some(tx_tts.clone()))
+                    .await;
+            }
+            drop(pcm_tx_clone);
+        });
+
+        let (token_tx, mut token_rx) = mpsc::channel::<Option<String>>(200);
+        let cancel_signal_splitter = Arc::clone(&cancel_signal);
+        let splitter_task = tokio::spawn(async move {
+            let mut splitter = TwoPhaseTextSplitter::new(sentence_tx);
+            while let Some(maybe_token) = token_rx.recv().await {
+                if cancel_signal_splitter.load(Ordering::Relaxed) {
+                    break;
+                }
+                match maybe_token {
+                    Some(token) => splitter.push_token(&token).await,
+                    None => {
+                        splitter.finish().await;
+                        break;
+                    }
+                }
+            }
+        });
+
+        let token_tx_clone = token_tx.clone();
+        let response_text = match ollama
+            .stream_tokens_with_think(&prompt, Some(&system_prompt), think, move |token| {
+                let _ = token_tx_clone.try_send(Some(token.to_string()));
+            })
+            .await
+        {
+            Ok(t) => t,
+            Err(e) => {
+                let _ = tx.send(UiEvent::ErrorOccurred(e.to_string())).await;
+                return;
+            }
+        };
+
+        let _ = token_tx.send(None).await;
+        let _ = splitter_task.await;
+        let _ = tts_task.await;
+        drop(pcm_tx);
+
+        let _ = tokio::task::spawn_blocking(move || speaker_handle.join()).await;
+
+        if !cancel_signal.load(Ordering::Relaxed) {
+            let _ = tx.send(UiEvent::ResponseReceived(response_text)).await;
+            let _ = tx.send(UiEvent::AudioPlaybackFinished).await;
+        }
     }
 }
