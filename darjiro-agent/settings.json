@@ -1,5 +1,4 @@
 {
   "tts_voice": "af_sky",
-  "tts_lang": "a",
-  "think": false
+  "think": true
 }

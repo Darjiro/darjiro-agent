@@ -86,8 +86,26 @@ async def transcribe_audio(
             temp_audio.write(content)
             temp_path = temp_audio.name
 
-        # Transcribir detectando automáticamente el idioma (Español, Inglés, etc.)
-        result = model.transcribe(temp_path, fp16=USE_FP16)
+        # 1. Cargar mel spectrogram y detectar el idioma forzando la elección entre 'es' e 'en'
+        audio = whisper.load_audio(temp_path)
+        audio = whisper.pad_or_trim(audio)
+        mel = whisper.log_mel_spectrogram(audio, n_mels=model.dims.n_mels).to(model.device)
+
+        _, probs = model.detect_language(mel)
+        prob_es = probs.get("es", 0.0)
+        prob_en = probs.get("en", 0.0)
+
+        # Elegir estrictamente entre Español e Inglés según cuál probabilidad sea mayor
+        detected_lang = "es" if prob_es >= prob_en else "en"
+        print(f"[STT] Idioma detectado estrictamente (es={prob_es:.2f}, en={prob_en:.2f}) -> Usando '{detected_lang}'")
+
+        # 2. Transcribir literalmente (task='transcribe') en el idioma detectado
+        result = model.transcribe(
+            temp_path,
+            fp16=USE_FP16,
+            language=detected_lang,
+            task="transcribe"
+        )
         text = result.get("text", "").strip()
 
         if os.path.exists(temp_path):

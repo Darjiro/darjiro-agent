@@ -10,7 +10,7 @@ pub fn agent_state_to_orb_state(state: &AgentState) -> (OrbState, egui::Color32)
     match state {
         AgentState::Idle => (OrbState::Composing, egui::Color32::from_rgb(129, 140, 248)),
         AgentState::Listening => (OrbState::Listening, egui::Color32::from_rgb(56, 189, 248)),
-        AgentState::Thinking => (OrbState::Working, egui::Color32::from_rgb(168, 85, 247)),
+        AgentState::Thinking => (OrbState::Solving, egui::Color32::from_rgb(168, 85, 247)),
         AgentState::Speaking(_) => (OrbState::PulseCore, egui::Color32::from_rgb(236, 72, 153)),
         AgentState::Error(_) => (OrbState::Searching, egui::Color32::from_rgb(239, 68, 68)),
     }

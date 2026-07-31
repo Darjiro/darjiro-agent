@@ -66,10 +66,21 @@ VOICES = {
 PIPELINES: Dict[str, KPipeline] = {}
 
 def get_pipeline(lang_code: str = "e") -> KPipeline:
-    if lang_code not in PIPELINES:
-        print(f"[KOKORO] Cargando pipeline para lang_code='{lang_code}'...")
-        PIPELINES[lang_code] = KPipeline(lang_code=lang_code)
-    return PIPELINES[lang_code]
+    clean_lang = lang_code.lower().strip()
+    # Traducir códigos manteniendo la fonética nativa que te funcionaba antes
+    if clean_lang in ["es", "e"]:
+        target_lang = "e"  # Fonética en español
+    elif clean_lang in ["en", "a"]:
+        target_lang = "a"  # Fonética en inglés americano
+    elif clean_lang == "b":
+        target_lang = "b"  # Fonética en inglés británico
+    else:
+        target_lang = "e"
+
+    if target_lang not in PIPELINES:
+        print(f"[KOKORO] Cargando pipeline fonético para lang='{target_lang}'...")
+        PIPELINES[target_lang] = KPipeline(lang_code=target_lang)
+    return PIPELINES[target_lang]
 
 class TextRequest(BaseModel):
     text: str

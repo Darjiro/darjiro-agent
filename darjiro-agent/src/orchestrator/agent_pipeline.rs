@@ -33,10 +33,39 @@ pub struct AgentPipeline {
     vibe_voice_client: Arc<VibeVoiceClient>,
     audio_player: Arc<AudioPlayer>,
     cancel_signal: Arc<AtomicBool>,
+    pub available_voices: Arc<tokio::sync::RwLock<Vec<String>>>,
 }
 
 impl AgentPipeline {
     pub fn new(config: &Config) -> Self {
+        let available_voices = Arc::new(tokio::sync::RwLock::new(Vec::new()));
+        let voices_clone = Arc::clone(&available_voices);
+
+        // Convertir ws://.../stream a http://.../voices y consultar voces al iniciar el programa
+        let http_url = config.tts_ws_url
+            .replace("ws://", "http://")
+            .replace("wss://", "https://")
+            .replace("/stream", "/voices");
+
+        tokio::spawn(async move {
+            println!("[CONFIG LOG] Consultando voces del servidor TTS en: {}", http_url);
+            if let Ok(resp) = reqwest::get(&http_url).await {
+                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    if let Some(arr) = json.get("voices").and_then(|v| v.as_array()) {
+                        let list: Vec<String> = arr
+                            .iter()
+                            .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                            .collect();
+                        if !list.is_empty() {
+                            println!("[CONFIG LOG] Se cargaron {} voces dinámicas desde el servidor TTS.", list.len());
+                            let mut lock = voices_clone.write().await;
+                            *lock = list;
+                        }
+                    }
+                }
+            }
+        });
+
         Self {
             recorder: Arc::new(AudioRecorder::new()),
             stt_client: Arc::new(SherpaSttClient::new(config.stt_url.clone())),
@@ -51,6 +80,7 @@ impl AgentPipeline {
             )),
             audio_player: Arc::new(AudioPlayer::new()),
             cancel_signal: Arc::new(AtomicBool::new(false)),
+            available_voices,
         }
     }
 
@@ -77,7 +107,6 @@ impl AgentPipeline {
         let cancel_signal = Arc::clone(&self.cancel_signal);
 
         let voice = settings.tts_voice.clone();
-        let lang = settings.tts_lang.clone();
         let think = settings.think;
 
         let _ = tx.try_send(UiEvent::StateChanged(AgentState::Listening));
@@ -131,7 +160,7 @@ impl AgentPipeline {
             println!("[FLOW LOG 3] Pregunta reconocida: \"{}\"", prompt);
             let _ = tx.send(UiEvent::TextRecognized(prompt.clone())).await;
 
-            let system_prompt = "Eres Darjiro, un asistente personal amigable para el hogar. Responde SIEMPRE en el MISMO IDIOMA en el que el usuario te habla (si te habla en inglés, responde en inglés; si te habla en español, en español). Responde de forma clara, breve y conversacional sin usar listas, viñetas, emojis ni formato markdown.";
+            let system_prompt = "You are Darjiro, a friendly home AI assistant. ALWAYS reply in the EXACT SAME LANGUAGE as the user's input (if the user speaks English, respond in English; if Spanish, respond in Spanish). Keep answers clear, short, and conversational. Do not use lists, bullet points, emojis, or markdown formatting.";
 
             let (sentence_tx, mut sentence_rx) = mpsc::channel::<String>(50);
             let (pcm_tx, pcm_rx) = mpsc::channel::<Vec<u8>>(500);
@@ -142,15 +171,18 @@ impl AgentPipeline {
             let pcm_tx_clone = pcm_tx.clone();
             let cancel_signal_tts = Arc::clone(&cancel_signal);
             let voice_clone = voice.clone();
-            let lang_clone = lang.clone();
-
+            let tx_tts = tx.clone();
             let tts_task = tokio::spawn(async move {
                 while let Some(block) = sentence_rx.recv().await {
                     if cancel_signal_tts.load(Ordering::Relaxed) {
                         break;
                     }
+                    // Detectar idioma dinámicamente para cada bloque de texto generado
+                    let dynamic_lang = crate::utils::lang_detector::detect_language_code(&block);
+                    println!("[TTS STREAM] Enviando bloque ('{}'): \"{}\"", dynamic_lang, block);
+
                     let _ = vibe_voice_clone
-                        .stream_speech_with_params(&block, &voice_clone, &lang_clone, 1.5, pcm_tx_clone.clone())
+                        .stream_speech_with_params(&block, &voice_clone, dynamic_lang, 1.5, pcm_tx_clone.clone(), Some(tx_tts.clone()))
                         .await;
                 }
                 drop(pcm_tx_clone);
@@ -174,7 +206,7 @@ impl AgentPipeline {
                 }
             });
 
-            let _ = tx.send(UiEvent::StateChanged(AgentState::Speaking("Hablando...".to_string()))).await;
+
 
             let token_tx_clone = token_tx.clone();
             let response_text = match ollama
@@ -215,13 +247,8 @@ impl AgentPipeline {
         let cancel_signal = Arc::clone(&self.cancel_signal);
 
         let voice = settings.tts_voice.clone();
-        let lang = settings.tts_lang.clone();
-
-        let test_phrase = if lang == "e" {
-            "Hola, esta es una prueba de la voz seleccionada."
-        } else {
-            "Hello, this is a test of the selected voice."
-        };
+        let test_phrase = "Hola, esta es una prueba de la voz seleccionada.";
+        let dynamic_lang = crate::utils::lang_detector::detect_language_code(test_phrase);
 
         let _ = tx.try_send(UiEvent::StateChanged(AgentState::Speaking("Probando voz...".to_string())));
 
@@ -229,7 +256,7 @@ impl AgentPipeline {
             let (pcm_tx, pcm_rx) = mpsc::channel::<Vec<u8>>(500);
             let speaker_handle = audio_player.spawn_playback_thread(pcm_rx, Arc::clone(&cancel_signal));
 
-            let _ = vibe_voice.stream_speech_with_params(test_phrase, &voice, &lang, 1.5, pcm_tx).await;
+            let _ = vibe_voice.stream_speech_with_params(test_phrase, &voice, dynamic_lang, 1.5, pcm_tx, Some(tx.clone())).await;
             let _ = tokio::task::spawn_blocking(move || speaker_handle.join()).await;
 
             if !cancel_signal.load(Ordering::Relaxed) {

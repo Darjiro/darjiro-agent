@@ -5,7 +5,6 @@ use std::path::Path;
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AppSettings {
     pub tts_voice: String,
-    pub tts_lang: String,
     pub think: bool,
 }
 
@@ -13,7 +12,6 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             tts_voice: "bm_george".to_string(),
-            tts_lang: "e".to_string(),
             think: false,
         }
     }
