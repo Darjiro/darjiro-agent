@@ -56,9 +56,19 @@ impl AgentApp {
 }
 
 impl eframe::App for AgentApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // 1. Aplicar tema visual oscuro de alta gama
-        Theme::apply(ctx);
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+
+        // 1. Configurar Multipass rendering obligatorio para egui_taffy (del example.rs oficial)
+        ui.options_mut(|options| {
+            options.max_passes = std::num::NonZeroUsize::new(3).unwrap();
+        });
+        ui.global_style_mut(|style| {
+            style.wrap_mode = Some(egui::TextWrapMode::Extend);
+        });
+
+        // 2. Aplicar tema visual oscuro de alta gama
+        Theme::apply(&ctx);
         ctx.request_repaint();
 
         // 2. Procesar eventos asíncronos recibidos en la cola UI
@@ -83,12 +93,12 @@ impl eframe::App for AgentApp {
         }
 
         let elapsed_seconds = self.start_time.elapsed().as_secs_f64();
-        let frame = egui::Frame::none()
+        let frame = egui::Frame::new()
             .fill(Theme::bg_color())
-            .inner_margin(egui::Margin::same(12.0));
+            .inner_margin(egui::Margin::same(12));
 
         // 3. Renderizar vista principal y modal de ajustes desacoplados
-        egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             // Barra de Pestañas Superior
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.active_tab, ActiveTab::MainAvatar, "🤖 Asistente V2");
@@ -118,7 +128,7 @@ impl eframe::App for AgentApp {
             }
 
             self.settings_modal.show(
-                ctx,
+                &ctx,
                 &mut self.config.settings,
                 &self.pipeline,
                 &self.ui_event_tx,

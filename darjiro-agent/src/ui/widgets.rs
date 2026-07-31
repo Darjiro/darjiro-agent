@@ -32,14 +32,14 @@ pub fn draw_clean_header(ui: &mut egui::Ui, state: &AgentState) {
 /// Tarjeta Glassmorphism de información de diálogo
 pub fn draw_info_panel(ui: &mut egui::Ui, state: &AgentState, last_text: &str) {
     ui.vertical(|ui| {
-        egui::Frame::none()
-            .fill(Theme::card_bg_color())
-            .rounding(14.0)
+        egui::Frame::new()
+            .fill(egui::Color32::from_rgb(15, 23, 42))
+            .corner_radius(14)
             .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(30, 41, 59)))
-            .inner_margin(egui::Margin::same(16.0))
+            .inner_margin(egui::Margin::same(12))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.set_min_height(100.0);
+                ui.set_min_height(85.0);
 
                 let header_title = match state {
                     AgentState::Idle => "ASISTENTE DARJIRO",

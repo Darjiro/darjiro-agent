@@ -12,11 +12,11 @@ impl Theme {
         visuals.window_fill = egui::Color32::from_rgb(15, 23, 42); // Window Fill #0F172A
 
         // 2. Bordes redondeados globales
-        visuals.window_rounding = egui::Rounding::same(16.0);
-        visuals.widgets.noninteractive.rounding = egui::Rounding::same(12.0);
-        visuals.widgets.inactive.rounding = egui::Rounding::same(12.0);
-        visuals.widgets.hovered.rounding = egui::Rounding::same(12.0);
-        visuals.widgets.active.rounding = egui::Rounding::same(12.0);
+        visuals.window_corner_radius = egui::CornerRadius::same(16);
+        visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::same(12);
+        visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(12);
+        visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(12);
+        visuals.widgets.active.corner_radius = egui::CornerRadius::same(12);
 
         // 3. Colores de widgets e interacción
         visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(30, 41, 59);

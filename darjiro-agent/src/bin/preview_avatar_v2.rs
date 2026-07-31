@@ -37,14 +37,18 @@ impl AvatarPreviewAppV2 {
 }
 
 impl eframe::App for AvatarPreviewAppV2 {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        Theme::apply(ctx);
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        Theme::apply(&ctx);
         ctx.request_repaint();
 
         let elapsed_seconds = self.start_time.elapsed().as_secs_f64();
-        let frame = egui::Frame::default().fill(Theme::bg_color());
 
-        egui::CentralPanel::default().frame(frame).show(ctx, |ui| {
+        let frame = egui::Frame::new()
+            .fill(Theme::bg_color())
+            .inner_margin(egui::Margin::same(12));
+
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             ui.add_space(8.0);
 
             // Controles de Selección de Estado
