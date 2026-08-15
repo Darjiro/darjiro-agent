@@ -1,73 +1,63 @@
-# Darjiro Agent 🤖 (Orquestador en Rust)
+# Darjiro Agent
 
-Orquestador principal del **Asistente de Hábitos y Hogar Darjiro**, diseñado para ejecutarse en una **Raspberry Pi 5** con pantalla de 5" (800x480) o en cualquier sistema Linux/macOS.
+Orquestador del asistente por voz Darjiro en Rust, pensado para correr en Raspberry Pi 5 (con pantalla táctil de 800x480) o en cualquier equipo Linux/macOS.
 
-## 🏗️ Arquitectura del Sistema
+## Arquitectura
 
-```text
-┌────────────────────────────────────────────────────────────────────────┐
-│                        RASPBERRY PI 5 (la cara)                        │
-│                                                                        │
-│  1. AudioRecorder (cpal)       ──► Captura Micrófono (16kHz Mono)      │
-│  2. SherpaSttClient (HTTP)     ──► STT Server (FastAPI / Sherpa-ONNX)  │
-│  3. OllamaClient (HTTP Stream) ──► Mac Mini M4 (Qwen / Gemma 3)        │
-│  4. TwoPhaseTextSplitter       ──► Fase 1 (300ms) + Fase 2 (Continuo)  │
-│  5. VibeVoiceClient (WS Stream)──► TTS Server (Kokoro ONNX 82M 48kHz)  │
-│  6. Audio Player (rodio)       ──► Reproducción a 48kHz Nactivo 🔊     │
-│  7. SettingsModal (egui GUI)   ──► Ajustes visuales en settings.json   │
-└────────────────────────────────────────────────────────────────────────┘
-```
+El sistema funciona con un pipeline desacoplado mediante canales asíncronos en Tokio:
 
----
+1. **AudioRecorder (`cpal`):** Captura el micrófono con VAD por nivel RMS y remuestrea a 16 kHz mono.
+2. **SherpaSttClient (`reqwest`):** Envía el audio grabado por HTTP POST a Sherpa-ONNX (`/transcribe`).
+3. **OllamaClient (`reqwest` + streaming):** Consulta a Ollama (`/api/chat`) con soporte de streaming y modo `think`. Envía un ping de wake previo si el servidor está en red local.
+4. **TwoPhaseTextSplitter:** Divide la respuesta en dos etapas: la primera frase rápida para bajar la latencia inicial (~300ms) y luego bloques continuos para no saturar el sintetizador.
+5. **VibeVoiceClient (`tokio-tungstenite`):** Conecta por WebSocket al servidor Kokoro ONNX (`/stream`) y recibe audio PCM en streaming.
+6. **AudioPlayer (`rodio`):** Reproduce el audio PCM a 48 kHz nativos en un hilo dedicado.
+7. **Interfaz gráfica (`egui` / `eframe`):** Avatar interactivo, vistas de hábitos/recordatorios y modal de ajustes.
 
-## ⚡ Características Clave
-
-* **Pipeline Ultra-Low Latency (~300ms):** Estrategia de 2 fases. La **Fase 1** extrae la primera oración para iniciar la reproducción de voz en ~300ms, mientras la **Fase 2** procesa el resto del texto sin cortes ni amontonamientos.
-* **Kokoro TTS 48kHz Nactivo:** Integración streaming con servidor Kokoro ONNX emitiendo a 48,000 Hz nativos para máxima nitidez de audio sin filtros distorsionados.
-* **Control de Voz e Idioma desde la GUI:** Ajustes en tiempo real de voz (`bm_george`, `am_adam`, `em_alex`, `af_sky`, `jarvis`), idioma de fonética y modo razonamiento `think` (ON/OFF).
-* **Auto-Save de Ajustes (`settings.json`):** Persistencia de configuración gráfica de usuario.
-* **Auto-Wake-on-Demand (macOS):** Ping SSH/TCP al Mac Mini antes de cada consulta para activar el equipo en red.
-
----
-
-## 📁 Estructura del Código Source (`src/`)
+## Estructura del Proyecto
 
 ```text
 src/
-├── main.rs                 # Punto de entrada de la aplicación GUI (eframe / egui)
-├── app.rs                  # Coordinador de interfaz gráfica egui
-├── config.rs               # Carga de variables de entorno (.env) y settings.json
-├── lib.rs                  # Exportación modular de librerías del proyecto
+├── main.rs                 # Punto de entrada de la aplicación GUI
+├── app.rs                  # Coordinador de vistas y estado en egui
+├── config.rs               # Carga de .env y settings.json
+├── lib.rs                  # Declaración de módulos
 │
-├── audio/                  # Módulo de Audio y Reproducción
-│   ├── capture.rs          # Grabación de micrófono con cpal y resample a 16kHz
-│   ├── player.rs           # Reproductor PCM a 48kHz desacoplado con rodio
-│   └── stt.rs              # Cliente HTTP para SherpaSttClient (Sherpa-ONNX /transcribe)
+├── audio/                  # Captura de micrófono, STT y reproductor 48kHz
+│   ├── capture.rs
+│   ├── player.rs
+│   └── stt.rs
 │
-├── brain/                  # Módulo de Inteligencia Artificial (LLM)
-│   └── ollama_client.rs    # Cliente HTTP/Streaming para Ollama (/api/chat) con opción think
+├── brain/                  # Conexión con Ollama y memoria conversacional
+│   ├── memory_store.rs
+│   └── ollama_client.rs
 │
-├── orchestrator/           # Orquestador del Pipeline de Voz
-│   └── agent_pipeline.rs   # Pipeline desacoplado (Mic -> STT -> Ollama -> Splitter -> TTS -> Player)
+├── orchestrator/           # Orquestación del pipeline y tareas en segundo plano
+│   ├── agent_pipeline.rs
+│   └── proactive_runner.rs
 │
-├── tts/                    # Módulo de Síntesis de Voz
-│   └── vibe_voice.rs       # Cliente WebSocket streaming para Kokoro/VibeVoice (/stream)
+├── scheduler/              # Manejo de hábitos programados
+├── tts/                    # Cliente WebSocket para Kokoro ONNX
+│   └── vibe_voice.rs
 │
-├── ui/                     # Componentes Visuales de egui
-│   ├── avatar.rs           # Avatar animado del agente
-│   ├── settings_modal.rs   # Modal táctil de configuración (Voz, Idioma, Think, Probar Voz)
-│   ├── theme.rs            # Tema y paleta de colores
-│   └── widgets.rs          # Widgets informativos y botones
+├── ui/                     # Vistas, avatar y componentes gráficos
+│   ├── avatar/
+│   ├── english_hub.rs
+│   ├── main_view.rs
+│   ├── reminders_hub.rs
+│   ├── settings_modal.rs
+│   └── theme.rs
 │
-└── utils/                  # Utilidades y Procesadores
-    └── text_processor.rs   # Splitter de 2 Fases y limpiador de Markdown/Emojis
+└── utils/                  # Splitter de texto, detector de idioma y persistencia
+    ├── habits_store.rs
+    ├── lang_detector.rs
+    ├── reminders_store.rs
+    └── text_processor.rs
 ```
-
----
 
 ## Configuración (.env)
 
-Copia `.env.example` a `.env` y ajusta las URLs de tus servicios si no los corres en local:
+Copia `.env.example` a `.env` y define las URLs de tus servicios:
 
 ```env
 OLLAMA_URL=http://127.0.0.1:11434
@@ -76,12 +66,9 @@ STT_URL=http://localhost:8001/transcribe
 TTS_WS_URL=ws://127.0.0.1:8002/stream
 ```
 
-> Nota: La voz y el modo de pensamiento (`think`) se configuran y guardan directamente en `settings.json` desde el modal de ajustes de la interfaz.
+La voz del TTS y el modo `think` no van en el `.env`, se configuran desde la propia interfaz gráfica y se guardan automáticamente en `settings.json`.
 
-
----
-
-## 🚀 Ejecución de la Aplicación
+## Ejecución
 
 ```bash
 cargo run --release
