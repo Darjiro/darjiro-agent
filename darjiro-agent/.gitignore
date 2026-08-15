@@ -3,3 +3,6 @@
 idea.md
 tts.md
 models/
+conversation_history.json
+proactive_reminders.json
+english_habits.json

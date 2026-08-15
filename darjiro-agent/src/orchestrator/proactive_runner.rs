@@ -113,8 +113,6 @@ impl ProactiveRunner {
                 if updated {
                     mut_rem_store.save();
                 }
-            } else {
-                println!("[PROACTIVE RUNNER] Fuera de rango diurno. En silencio (Modo Noche).");
             }
 
             // Chequear cada 30 segundos

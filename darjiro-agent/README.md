@@ -65,18 +65,19 @@ src/
 
 ---
 
-## 🛠️ Variables de Entorno (`.env`)
+## Configuración (.env)
 
-Crea un archivo `.env` en la raíz del proyecto basándote en la plantilla `.env.example`:
+Copia `.env.example` a `.env` y ajusta las URLs de tus servicios si no los corres en local:
 
 ```env
-OLLAMA_URL=http://192.168.1.188:11434
-OLLAMA_MODEL=qwen2.5:4b
-MAC_MINI_MAC=1c:f6:4c:36:9c:d6
+OLLAMA_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=gemma3:4b
 STT_URL=http://localhost:8001/transcribe
 TTS_WS_URL=ws://127.0.0.1:8002/stream
-TTS_VOICE=bm_george
 ```
+
+> Nota: La voz y el modo de pensamiento (`think`) se configuran y guardan directamente en `settings.json` desde el modal de ajustes de la interfaz.
+
 
 ---
 
